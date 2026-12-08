@@ -179,19 +179,23 @@ COPY --from=lastz-builder /opt/lastz/bin/lastz /usr/local/bin/lastz
 COPY --from=kent-builder /opt/kent-482/bin/ /usr/local/bin/
 
 COPY modules/repeat_filler/repeat_filler.py /usr/local/bin/repeat_filler.py
+COPY modules/make_lastz_chains/bin/dense_windows.py /usr/local/bin/dense_windows.py
+COPY modules/make_lastz_chains/bin/fill_gaps.py /usr/local/bin/fill_gaps.py
 COPY modules/make_lastz_chains/bin/partition.py /usr/local/bin/partition.py
-COPY modules/make_lastz_chains/bin/psl_bundle.py /usr/local/bin/psl_bundle.py
 COPY modules/make_lastz_chains/bin/run_keg_lastz.py /usr/local/bin/run_keg_lastz.py
 COPY modules/make_lastz_chains/bin/run_lastz.py /usr/local/bin/run_lastz.py
 COPY modules/make_lastz_chains/bin/run_lastz_intermediate_layer.py /usr/local/bin/run_lastz_intermediate_layer.py
+COPY modules/make_lastz_chains/bin/soft_mask_fasta.py /usr/local/bin/soft_mask_fasta.py
 
 RUN chmod 0755 \
+        /usr/local/bin/dense_windows.py \
+        /usr/local/bin/fill_gaps.py \
         /usr/local/bin/partition.py \
-        /usr/local/bin/psl_bundle.py \
         /usr/local/bin/repeat_filler.py \
         /usr/local/bin/run_keg_lastz.py \
         /usr/local/bin/run_lastz.py \
         /usr/local/bin/run_lastz_intermediate_layer.py \
+        /usr/local/bin/soft_mask_fasta.py \
     && ln -s /usr/local/bin/repeat_filler.py /usr/local/bin/repeat_filler \
     && test -x /bin/bash \
     && ps --version >/dev/null \
@@ -205,11 +209,13 @@ RUN chmod 0755 \
     && chainc --version \
     && { lastz --version || test "$?" -eq 1; } \
     && repeat_filler --help >/dev/null \
+    && dense_windows.py --help >/dev/null \
+    && fill_gaps.py --help >/dev/null \
     && partition.py --help >/dev/null \
-    && psl_bundle.py --help >/dev/null \
     && run_keg_lastz.py --help >/dev/null \
     && run_lastz.py --help >/dev/null \
     && run_lastz_intermediate_layer.py --help >/dev/null \
+    && python -m py_compile /usr/local/bin/soft_mask_fasta.py \
     && for command in \
         axtChain \
         axtToPsl \
