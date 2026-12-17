@@ -13,7 +13,7 @@ __author__ = "Alejandro Gonzales-Irribarren"
 __credits__ = ["Yury V. Malovichko", "Michael Hiller"]
 __email__ = "alejandrxgzi@gmail.com"
 __github__ = "https://github.com/alejandrogzi"
-__version__ = "0.0.5"
+__version__ = "0.0.6"
 
 import argparse
 import gzip
@@ -32,6 +32,9 @@ HEADER_PATTERN = re.compile(
 MODEL_FILENAMES = tuple(f"spliceai{x}.h5" for x in range(1, 6))
 CONTEXT = 10000
 DEFAULT_FLANK_SIZE = 50000
+# SpliceAI labels the first exonic nt as acceptor; this lab's tracks sit on
+# the G of AG (2 bp upstream in transcript space). Shift acceptor only.
+ACCEPTOR_SHIFT = 2
 # start+2 is plus-oriented (intron to the right of the donor). After RC and
 # reversing scores to genomic order, minus tracks sit 2 bp too far downstream
 # in the forward sense. Roll them back in genomic space.
@@ -608,6 +611,10 @@ def process_record(
 
     acceptor_prob = y[0, :, 1]
     donor_prob = y[0, :, 2]
+    # Transcript-oriented (post-RC on minus): roll acceptor 2 bp toward 5' so
+    # it sits on the G of AG, matching the donor calibration below. Donor
+    # (native label on last exonic nt) is already correct and stays put.
+    acceptor_prob = roll_left(acceptor_prob, ACCEPTOR_SHIFT)
     # fixedStep start = start+2 matches splice sites in the browser (donor on
     # G of GT). Terminal chunks (no right flank) drop one value so last <= end.
     wiggle_header = WIGGLE_HEADER_TEMPLATE.format(chrom, start + 2)

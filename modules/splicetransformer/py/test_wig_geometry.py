@@ -2,7 +2,7 @@
 """Coordinate-mapping self-check for spliceai / splicetransformer WIG writers.
 
 Covers reverse-complement of minus-strand input, terminal-only wigToBigWig clip
-(middle chunks keep full inner length), and SpliceTransformer acceptor -2 shift.
+(middle chunks keep full inner length), and acceptor -2 shift (SpliceAI + ST).
 
 Run: python3 test_wig_geometry.py   (no pytest, no torch, no model weights)
 """
@@ -10,6 +10,7 @@ Run: python3 test_wig_geometry.py   (no pytest, no torch, no model weights)
 from __future__ import annotations
 
 import importlib.util
+import inspect
 import io
 import os
 from pathlib import Path
@@ -122,6 +123,29 @@ class _CroppingZeros:
         return out
 
 
+class _CroppingPeaks:
+    """Mimic SpliceAI keras: acceptor/donor peaks at given cropped indices."""
+
+    def __init__(
+        self,
+        context: int,
+        acceptor_at: int | None = None,
+        donor_at: int | None = None,
+    ):
+        self.context = context
+        self.acceptor_at = acceptor_at
+        self.donor_at = donor_at
+
+    def predict(self, x, verbose=0):
+        cropped = x.shape[1] - self.context
+        out = np.zeros((1, cropped, 3))
+        if self.acceptor_at is not None and 0 <= self.acceptor_at < cropped:
+            out[0, self.acceptor_at, 1] = 1.0
+        if self.donor_at is not None and 0 <= self.donor_at < cropped:
+            out[0, self.donor_at, 2] = 1.0
+        return out
+
+
 class _DecodeGtDonor:
     """Peak on GT in the cropped (transcript-oriented) SpliceAI input."""
 
@@ -173,7 +197,7 @@ def run_process(module, header: str, seq: str, models, offset: int):
         wig_handles=handles,
         logger=LOGGER,
     )
-    if hasattr(module, "ACCEPTOR_SHIFT"):
+    if "device" in inspect.signature(module.process_record).parameters:
         kwargs["device"] = "cpu"
     module.process_record(header, **kwargs)
     return tuple(h.getvalue() for h in handles)
@@ -309,8 +333,44 @@ def test_spliceai_minus_rc_donor(spliceai) -> None:
     assert start + peak_index(values) == 151
 
 
+def test_spliceai_sites_on_intronic_g(spliceai) -> None:
+    # Native SpliceAI labels: acceptor at first exonic nt, donor at last
+    # exonic nt. Both tracks must land intron-side: acceptor on G of AG,
+    # donor on G of GT. Inner AG at 50-51 (first exonic 52), GT at 80-81
+    # (last exonic 79); seq idx = inner + 20 (left flank).
+    inner = ["N"] * 100
+    inner[50] = "A"
+    inner[51] = "G"
+    inner[80] = "G"
+    inner[81] = "T"
+    tx_seq = "N" * 20 + "".join(inner) + "N" * 20
+    models = [_CroppingPeaks(spliceai.CONTEXT, acceptor_at=72, donor_at=99)]
+
+    acc_plus, donor_plus, _, _ = run_process(
+        spliceai, "chr19:100-200(+)", tx_seq, models, 20
+    )
+    acc_start, acc_vals = parse_wig(acc_plus)
+    don_start, don_vals = parse_wig(donor_plus)
+    # G of AG: genomic 1-based 152; G of GT: 181
+    assert acc_start + peak_index(acc_vals) == 152, peak_index(acc_vals)
+    assert don_start + peak_index(don_vals) == 181, peak_index(don_vals)
+
+    _, _, acc_minus, donor_minus = run_process(
+        spliceai,
+        "chr19:100-200(-)",
+        spliceai.reverse_complement(tx_seq),
+        models,
+        20,
+    )
+    acc_start, acc_vals = parse_wig(acc_minus)
+    don_start, don_vals = parse_wig(donor_minus)
+    # Minus: G of AG genomic 149 (was 147 pre-fix); G of GT genomic 120
+    assert acc_start + peak_index(acc_vals) == 149, peak_index(acc_vals)
+    assert don_start + peak_index(don_vals) == 120, peak_index(don_vals)
+
+
 def test_spliceai_plus_donor_unshifted(spliceai) -> None:
-    # SpliceAI does not roll acceptor; donor at seq[70] stays slice index 50
+    # Donor is not rolled; donor at seq[70] stays slice index 50
     models = [_CroppingZeros(spliceai.CONTEXT, donor_at=70)]
     _, donor_plus, _, _ = run_process(
         spliceai, "chr19:100-200(+)", "N" * 140, models, 20
@@ -349,11 +409,12 @@ def main() -> None:
     test_st_minus_both_tracks_shifted_genomic_minus_2(splicetransformer)
     test_spliceai_minus_rc_donor(spliceai)
     test_spliceai_plus_donor_unshifted(spliceai)
+    test_spliceai_sites_on_intronic_g(spliceai)
 
     print(
         "OK: terminal clip last==end, middle n=chunk_length, "
         "minus RC donor maps to genomic GT, minus tracks rolled -2 genomic, "
-        "ST plus acceptor -2 vs donor"
+        "ST plus acceptor -2 vs donor, SpliceAI acceptor on G of AG both strands"
     )
 
 
